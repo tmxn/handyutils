@@ -13,13 +13,14 @@ namespace HeadlessGpuKeeper;
 /// the two, which is why the keeper also sweeps immediately on startup — losing the
 /// race costs milliseconds, not a stale entry.
 ///
-/// Two triggers, because a session can come up without anyone sitting at the machine.
-/// After a Windows Update restart, ARSO signs the user back in and then locks: apps
-/// autostart against a locked screen, long before the user unlocks. That is a real
-/// logon so LogonTrigger covers it, but SessionUnlock is cheap insurance for the paths
-/// it does not (and for a session resumed after a long lock). MultipleInstancesPolicy
-/// is IgnoreNew and the app holds a single-instance mutex, so a redundant fire is a
-/// no-op rather than a second keeper.
+/// One trigger: logon. A session can come up without anyone sitting at the machine
+/// (after a Windows Update restart, ARSO signs the user back in and then locks, and
+/// apps autostart against a locked screen), but that is still a real logon, so
+/// LogonTrigger covers it on its own. A SessionUnlock trigger would be cheap
+/// insurance for the paths it does not — but on an ordinary logon it fires a
+/// redundant second start alongside the user-space autostarts, and the app's
+/// second-instance message box makes that redundant start visible. MultipleInstancesPolicy is IgnoreNew and the app holds a single-instance mutex, so any remaining
+/// redundant fire is a no-op rather than a second keeper.
 /// </summary>
 public static class AutoStart
 {
@@ -110,11 +111,6 @@ public static class AutoStart
               <UserId>{Escape(user)}</UserId>
               <Delay>PT0S</Delay>
             </LogonTrigger>
-            <SessionStateChangeTrigger>
-              <Enabled>true</Enabled>
-              <UserId>{Escape(user)}</UserId>
-              <StateChange>SessionUnlock</StateChange>
-            </SessionStateChangeTrigger>
           </Triggers>
           <Principals>
             <Principal id="Author">
