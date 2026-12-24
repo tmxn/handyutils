@@ -1,0 +1,16 @@
+# games.txt — your own game list. One entry per line. # / ; comment lines.
+# Three kinds of entry:
+#   CrashBandicootNSaneTrilogy.exe
+#       bare exe name — matches that exe anywhere on disk
+#   D:\Data\Crash Bandicoot N. Sane Trilogy by xatab\Crash Bandicoot N. Sane Trilogy\CrashBandicootNSaneTrilogy.exe
+#       exact path
+#   D:\Data\Crash Bandicoot N. Sane Trilogy by xatab\
+#       directory — any exe started from under here counts as a game
+# Reloaded automatically when this file changes (FileSystemWatcher) — no
+# restart needed. Checked first on every WMI process-start event, so listed
+# games displace llama-server instantly.
+
+# --- seeded from the game PC ---
+CrashBandicootNSaneTrilogy.exe
+D:\Data\Crash Bandicoot N. Sane Trilogy by xatab\
+D:\Data\Games\Keep Talking and Nobody Explodes\

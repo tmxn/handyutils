@@ -1,0 +1,6 @@
+bin/
+obj/
+publish/
+*.log
+headless.out
+headless.err

@@ -1,0 +1,7 @@
+# llama-server command line: executable first, then its arguments.
+# This is the ONLY file you edit to change the model / parameters.
+# Comment (# / ;) and blank lines are ignored.
+# IMPORTANT: use ABSOLUTE paths. displacer_llama runs as SYSTEM at boot, so
+# %USERPROFILE% expands to C:\Windows\System32\config\systemprofile, NOT Alan's.
+# Re-read on every (re)launch, so edits apply after the next displacement cycle.
+C:\Users\Alan\llama\llama-server.exe -m "C:\Users\Alan\llama\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf" -ngl 99 -c 16384 -np 1 --host 0.0.0.0 --port 8080 --parallel 1 -ot "per_layer_token_embd\.weight=CUDA0" --load-mode none -ctk q8_0 -ctv q8_0 --temp 1.0 --top-p 0.95 --top-k 64 --jinja --reasoning off
