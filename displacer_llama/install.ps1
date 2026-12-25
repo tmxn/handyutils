@@ -9,7 +9,12 @@
 # The daemon itself is headless (no console, no tray, no scans).
 param(
     [string]$InstallDir = "C:\ProgramData\displacer_llama",
-    [string]$TaskName = "displacer_llama"
+    [string]$TaskName = "displacer_llama",
+    # Disable hibernation + hybrid sleep (sleep becomes pure S3 standby:
+    # no hiberfil.sys RAM/GPU dump to the SSD, fast sleep). The daemon
+    # still kills llama-server before any suspend, so this is belt-and-
+    # braces. Re-enable any time with: powercfg /hibernate on
+    [bool]$DisableHibernate = $true
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -29,6 +34,21 @@ foreach ($f in 'displacer.txt', 'llama.txt', 'games.txt') {
 }
 # Let the normal user edit games.txt / llama.txt / displacer.txt.
 try { & icacls $InstallDir /grant "Users:(OI)(CI)M" >$null 2>&1 } catch { }
+if ($DisableHibernate) {
+    # Hybrid sleep (on by default on this PC) writes RAM + GPU state to
+    # hiberfil.sys on every sleep - slow, and wears the SSD. Turning it
+    # off makes sleep pure standby (S3, RAM stays powered, zero disk
+    # writes). powercfg /hibernate off removes hiberfil.sys entirely.
+    try { & powercfg /hibernate off >$null 2>&1 } catch { }
+    # Sleep subgroup GUID 238c9fa8-0aad-41ed-83f4-97be242c8f20;
+    # Allow hybrid sleep 94ac6d29-73ce-41a6-809f-6363ba21b47e (AC+DC off);
+    # Hibernate after 9d7815a6-7ee4-497e-8888-515a05f02364 (0 = never).
+    try { & powercfg /setacvalueindex SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 94ac6d29-73ce-41a6-809f-6363ba21b47e 0 >$null 2>&1 } catch { }
+    try { & powercfg /setdcvalueindex SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 94ac6d29-73ce-41a6-809f-6363ba21b47e 0 >$null 2>&1 } catch { }
+    try { & powercfg /setacvalueindex SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 9d7815a6-7ee4-497e-8888-515a05f02364 0 >$null 2>&1 } catch { }
+    try { & powercfg /setdcvalueindex SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 9d7815a6-7ee4-497e-8888-515a05f02364 0 >$null 2>&1 } catch { }
+    Write-Host "Hibernation disabled, hybrid sleep off: sleep is now pure standby (no hiberfil.sys writes)."
+}
 try { & schtasks /Delete /TN $TaskName /F >$null 2>&1 } catch { }  # may not exist yet
 schtasks /Create /TN $TaskName `
     /TR "`"$dstExe`"" `
@@ -37,3 +57,4 @@ Write-Host "Installed to $InstallDir"
 Write-Host "Scheduled task '$TaskName': at system boot, run as SYSTEM, highest."
 Write-Host "Edit $InstallDir\games.txt to add your own games; $InstallDir\llama.txt to change the model/arguments."
 Write-Host "NOTE: llama.txt must use ABSOLUTE paths - as SYSTEM, %USERPROFILE% is the system profile, not Alan's."
+Write-Host "NOTE: the daemon kills llama-server before suspend/shutdown and relaunches on resume."

@@ -48,6 +48,22 @@ seconds). Relaunch happens after `relaunch_delay_seconds` (default 5 s) of
 no game processes; `llama.txt` is re-read on every launch, and health is
 confirmed via `GET /health` on the configured `--port`.
 
+## Sleep / shutdown
+
+Hybrid sleep on the game PC (on by default) wrote RAM **plus GPU state**
+to `hiberfil.sys` on every sleep — slow, and wears the SSD. Two fixes:
+
+1. `install.ps1` disables hibernation and hybrid sleep (`powercfg
+   /hibernate off`, hybrid-sleep AC+DC off), so sleep is pure S3 standby:
+   RAM stays powered, **zero disk writes**. Re-enable with
+   `powercfg /hibernate on` if ever wanted.
+2. The daemon watches power events (event-driven only — `WM_POWERBROADCAST`
+   hidden window + WMI `Win32_PowerManagementEvent`, plus console
+   shutdown handlers) and **kills llama-server before suspend/shutdown**,
+   so there is no GPU context left to preserve. VRAM does not survive
+   resume anyway, so it **relaunches on resume** and waits until then
+   (`kill_on_suspend` / `kill_on_shutdown` in `displacer.txt`).
+
 Known limitation, accepted by design: a game already running when the
 daemon starts produces no start event and is not seen. The boot task starts
 before any logon, so in normal use this cannot happen.

@@ -48,11 +48,16 @@ internal static class Program
         log.Info("displacer_llama headless daemon starting (WMI-only detection).");
         var steam = new SteamGameDatabase(cfg, log);
         var detector = new GameDetector(cfg, log, steam);
+        using var power = new PowerMonitor(log);
         using (var supervisor = new LlamaSupervisor(cfg, log, detector))
         {
             using var cts = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+            power.Suspending += r => supervisor.OnSuspending(r);
+            power.Resuming += r => supervisor.OnResuming(r);
+            power.ShuttingDown += r => supervisor.OnShuttingDown(r);
             detector.Start();
+            power.Start(); // kill llama-server before suspend/shutdown, relaunch on resume
             if (!detector.WmiAvailable)
             {
                 log.Error("WMI StartTrace unavailable - daemon will stay up but never start llama-server. " +
@@ -77,7 +82,12 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         var steam = new SteamGameDatabase(cfg, log);
         var det = new GameDetector(cfg, log, steam);
+        var power = new PowerMonitor(log);
         var supervisor = new LlamaSupervisor(cfg, log, det);
+        power.Suspending += r => supervisor.OnSuspending(r);
+        power.Resuming += r => supervisor.OnResuming(r);
+        power.ShuttingDown += r => supervisor.OnShuttingDown(r);
+        power.Start();
 
         var icon = new NotifyIcon
         {
@@ -95,7 +105,7 @@ internal static class Program
         menu.Items.Add(pauseItem);
         menu.Items.Add("Force-kill llama-server", null, (_, _) => supervisor.ForceKill());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Exit (kills llama-server)", null, (_, _) => Shutdown(supervisor, det, icon));
+        menu.Items.Add("Exit (kills llama-server)", null, (_, _) => Shutdown(supervisor, det, power, icon));
         icon.ContextMenuStrip = menu;
         icon.DoubleClick += (_, _) => ShowLog(log);
 
@@ -112,7 +122,7 @@ internal static class Program
         };
         watchdog.Start();
 
-        Application.ApplicationExit += (_, _) => Shutdown(supervisor, det, icon);
+        Application.ApplicationExit += (_, _) => Shutdown(supervisor, det, power, icon);
         Application.Run();
     }
 
@@ -132,10 +142,11 @@ internal static class Program
         item.Text = paused ? "Pause displacement" : "Resume displacement";
     }
 
-    private static void Shutdown(LlamaSupervisor supervisor, GameDetector detector, NotifyIcon icon)
+    private static void Shutdown(LlamaSupervisor supervisor, GameDetector detector, PowerMonitor power, NotifyIcon icon)
     {
         try { supervisor.Dispose(); } catch { }
         try { detector.Dispose(); } catch { }
+        try { power.Dispose(); } catch { }
         icon.Visible = false;
         icon.Dispose();
         if (Application.MessageLoop) Application.Exit();
@@ -213,6 +224,17 @@ internal static class Program
               "system exe not classified as game");
         Check(det.ClassifyForTest(Path.Combine(common, "game.exe"), "game.exe") != null,
               "Steam-dir path classified as game");
+
+        // Power-event classification (pure, no system calls).
+        Check(PowerMonitor.IsSuspendBroadcast(0x0004) && !PowerMonitor.IsSuspendBroadcast(0x0007),
+              "power: PBT_APMSUSPEND is suspend, resume code is not");
+        Check(PowerMonitor.IsResumeBroadcast(0x0007) && PowerMonitor.IsResumeBroadcast(0x0008),
+              "power: PBT_APMRESUME* are resumes");
+        Check(PowerMonitor.IsSuspendEventType(1) && PowerMonitor.IsSuspendEventType(3)
+              && !PowerMonitor.IsSuspendEventType(2),
+              "power: WMI EventType 1/3 suspend, 2 is resume");
+        Check(PowerMonitor.IsResumeEventType(2) && PowerMonitor.IsResumeEventType(4),
+              "power: WMI EventType 2/4 resume");
 
         try { Directory.Delete(temp, true); } catch { }
         Console.WriteLine(failures == 0 ? "SELFTEST OK" : $"SELFTEST FAILED ({failures})");

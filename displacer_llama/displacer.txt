@@ -11,6 +11,9 @@ relaunch_delay_seconds = 5  # game-free time required before relaunching llama-s
 kill_timeout_seconds = 2    # wait this long for llama-server to die after Kill()
 health_timeout_seconds = 120
 autostart_llama = true
+kill_on_suspend = true   # kill llama-server BEFORE suspend/shutdown (no GPU
+                         # state to preserve into hiberfil.sys); relaunch on resume
+kill_on_shutdown = true
 verbose = false             # log llama-server stdout/stderr and non-game process starts
 max_log_lines = 500
 log_file = displacer.log

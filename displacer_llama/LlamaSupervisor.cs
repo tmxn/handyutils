@@ -3,7 +3,7 @@ using System.Net.Http;
 
 namespace DisplacerLlama;
 
-public enum LlamaState { Idle, Starting, Running, Displaced, Error, Paused }
+public enum LlamaState { Idle, Starting, Running, Displaced, Error, Paused, Suspended }
 
 /// <summary>
 /// Owns the llama-server child process: starts it from llama.txt, kills it
@@ -23,6 +23,7 @@ public sealed class LlamaSupervisor : IDisposable
     private DateTime _nextRetry = DateTime.MinValue;
     private CancellationTokenSource? _healthCts;
     private bool _disposed, _paused;
+    private bool _suspended, _shuttingDown; // power events: never relaunch while suspended/shutting down
     private bool _intentionalKill; // set by KillServer so Exited doesn't schedule a spurious retry
 
     public event Action<LlamaState>? StateChanged;
@@ -44,8 +45,53 @@ public sealed class LlamaSupervisor : IDisposable
         StateChanged?.Invoke(s);
     }
 
+    /// <summary>Suspend/hibernate imminent: kill llama-server NOW, before Windows
+    /// preserves the GPU context into hiberfil.sys / hybrid-sleep RAM dump.
+    /// Tick() will not relaunch until a resume event clears _suspended.</summary>
+    public void OnSuspending(string reason)
+    {
+        if (_shuttingDown) return;
+        if (_suspended) return; // duplicate report from a second power source
+        _suspended = true;
+        _gameClearSince = null;
+        if (_cfg.KillOnSuspend)
+        {
+            _log.Warn($"Suspending ({reason}) - killing llama-server before GPU state is preserved.");
+            KillServer($"suspending ({reason})");
+        }
+        else _log.Warn($"Suspending ({reason}) - kill_on_suspend=false, llama-server left running.");
+        SetState(LlamaState.Suspended);
+    }
+
+    /// <summary>Resume from suspend/hibernate: VRAM is empty after resume
+    /// (the CUDA context did not survive), so relaunch like after a game.</summary>
+    public void OnResuming(string reason)
+    {
+        if (!_suspended) return;
+        _suspended = false;
+        _log.Info($"Resumed ({reason}) - relaunching llama-server.");
+        if (_paused) { SetState(LlamaState.Paused); return; }
+        _nextRetry = DateTime.MinValue; // next Tick() relaunches immediately
+        SetState(LlamaState.Idle);
+    }
+
+    /// <summary>Shutdown/logoff: kill llama-server, never relaunch.</summary>
+    public void OnShuttingDown(string reason)
+    {
+        if (_shuttingDown) return;
+        _shuttingDown = true;
+        _suspended = false;
+        if (_cfg.KillOnShutdown)
+        {
+            _log.Warn($"Shutting down ({reason}) - killing llama-server.");
+            KillServer($"shutting down ({reason})");
+        }
+        else _log.Warn($"Shutting down ({reason}) - kill_on_shutdown=false, llama-server left running.");
+    }
+
     public void Start()
     {
+        if (_suspended || _shuttingDown) return;
         if (!_cfg.AutostartLlama) { _log.Info("autostart_llama=false; llama-server will not be started automatically."); return; }
         if (!_detector.WmiAvailable)
         {
@@ -68,7 +114,7 @@ public sealed class LlamaSupervisor : IDisposable
     {
         _paused = pause;
         if (pause) { _log.Warn("Paused by user: displacement and relaunch suspended."); SetState(LlamaState.Paused); }
-        else { _log.Info("Resumed by user."); SetState(LlamaState.Idle); CheckClearTimer(); TryStart(); }
+        else { _log.Info("Resumed by user."); SetState(LlamaState.Idle); CheckClearTimer(); if (!_suspended && !_shuttingDown) TryStart(); }
     }
 
     public void RestartNow()
@@ -84,7 +130,7 @@ public sealed class LlamaSupervisor : IDisposable
     /// <summary>1 Hz watchdog: relaunch when game-free for relaunch_delay, retry after errors.</summary>
     public void Tick()
     {
-        if (_disposed || _paused) return;
+        if (_disposed || _paused || _suspended || _shuttingDown) return;
         if (State is LlamaState.Running or LlamaState.Starting)
         {
             lock (_lock) { if (_process is { HasExited: true }) { _process = null; } }
@@ -135,7 +181,7 @@ public sealed class LlamaSupervisor : IDisposable
 
     private void TryStart()
     {
-        if (_disposed || _paused || !_detector.WmiAvailable) return;
+        if (_disposed || _paused || _suspended || _shuttingDown || !_detector.WmiAvailable) return;
         if (_detector.ActiveGameCount > 0) { SetState(LlamaState.Displaced); return; }
         LlamaCommand cmd;
         try { cmd = LlamaCommandParser.Load(_cfg.LlamaConfigFile); }

@@ -28,6 +28,11 @@ public sealed class DisplacerConfig
     };
 
     public bool AutostartLlama { get; set; } = true;
+    // Kill llama-server BEFORE suspend/shutdown so Windows has no GPU
+    // context to preserve (no hybrid-sleep/hibernate RAM+VRAM dump).
+    // Relaunch happens automatically on resume.
+    public bool KillOnSuspend { get; set; } = true;
+    public bool KillOnShutdown { get; set; } = true;
     public bool Verbose { get; set; }
     public int MaxLogLines { get; set; } = 500;
 
@@ -63,6 +68,8 @@ public sealed class DisplacerConfig
                 case "game_exes": cfg.GameExes.AddRange(SplitList(val)); break;
                 case "launcher_exes": cfg.LauncherExes.Clear(); cfg.LauncherExes.AddRange(SplitList(val)); break;
                 case "autostart_llama": cfg.AutostartLlama = ParseBool(val, cfg.AutostartLlama); break;
+                case "kill_on_suspend": cfg.KillOnSuspend = ParseBool(val, cfg.KillOnSuspend); break;
+                case "kill_on_shutdown": cfg.KillOnShutdown = ParseBool(val, cfg.KillOnShutdown); break;
                 case "verbose": cfg.Verbose = ParseBool(val, cfg.Verbose); break;
                 case "max_log_lines": if (int.TryParse(val, out var i5)) cfg.MaxLogLines = Math.Clamp(i5, 50, 5000); break;
                 case "log_file": cfg.LogFile = Path.IsPathRooted(val) ? Expand(val) : Path.Combine(baseDir, Expand(val)); break;
