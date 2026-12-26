@@ -58,6 +58,10 @@ The proxy uses the first user message as the title input, buffers the upstream r
 - Stopping the proxy also stops its owned child process.
 - CPU launch arguments are built from `title-proxy.txt`; GPU visibility variables are set to `-1` for the child only.
 
+## Automatic Task Scheduler startup
+
+From **elevated PowerShell**, run [install.ps1](install.ps1). It registers `TitleProxy` as an `ONSTART`, highest-privilege task running as `SYSTEM`, directly from `C:\Users\tmxn\source\repos\title-proxy\publish\title-proxy.exe`; no files are installed elsewhere. The executable is `WinExe`, so no console window is shown. Start it immediately with `Start-ScheduledTask -TaskName 'TitleProxy'` if desired.
+
 ## Configuration
 
 All settings are in [title-proxy.txt](title-proxy.txt). Paths are absolute because the local model and executable live on different drives. Set `listen_host=0.0.0.0` if the proxy must be reachable from the LAN, and configure the Windows firewall accordingly.

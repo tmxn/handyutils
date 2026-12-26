@@ -46,6 +46,14 @@ internal static class Program
     {
         var current = Directory.GetCurrentDirectory();
         if (File.Exists(Path.Combine(current, "title-proxy.txt"))) return current;
+        var processPath = Environment.ProcessPath;
+        if (!string.IsNullOrEmpty(processPath))
+        {
+            var executableDirectory = Path.GetDirectoryName(processPath);
+            if (!string.IsNullOrEmpty(executableDirectory) &&
+                File.Exists(Path.Combine(executableDirectory, "title-proxy.txt")))
+                return executableDirectory;
+        }
         var output = AppContext.BaseDirectory;
         if (File.Exists(Path.Combine(output, "title-proxy.txt"))) return output;
         return current;

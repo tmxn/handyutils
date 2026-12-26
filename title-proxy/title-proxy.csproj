@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>title-proxy</AssemblyName>
     <RootNamespace>TitleProxy</RootNamespace>
+    <DefaultItemExcludes>$(DefaultItemExcludes);publish/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="title-proxy.txt" CopyToOutputDirectory="PreserveNewest" />
