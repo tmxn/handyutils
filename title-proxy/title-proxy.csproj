@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>title-proxy</AssemblyName>
+    <RootNamespace>TitleProxy</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="title-proxy.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
