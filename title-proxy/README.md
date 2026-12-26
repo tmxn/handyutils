@@ -29,7 +29,7 @@ dotnet run --project C:\Users\tmxn\source\repos\title-proxy
 dotnet run --project C:\Users\tmxn\source\repos\title-proxy -- --selftest
 ```
 
-The default proxy endpoint is `http://127.0.0.1:8082`.
+The default proxy endpoint is `http://127.0.0.1:8082`. The published Windows executable uses the `WinExe` subsystem, so it does not open a console window; runtime output is written to `title-proxy.log`.
 
 ### Title request
 

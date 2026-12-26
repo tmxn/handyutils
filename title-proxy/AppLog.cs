@@ -1,6 +1,6 @@
 namespace TitleProxy;
 
-/// <summary>Small thread-safe file/console logger for the proxy and child process output.</summary>
+/// <summary>Small thread-safe file logger for the proxy and child process output.</summary>
 public sealed class AppLog
 {
     private readonly string _path;
@@ -23,7 +23,6 @@ public sealed class AppLog
         lock (_sync)
         {
             File.AppendAllText(_path, line);
-            Console.Write(line);
         }
     }
 }
