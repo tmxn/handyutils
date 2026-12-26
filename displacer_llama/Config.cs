@@ -14,6 +14,9 @@ public sealed class DisplacerConfig
     // deliberately no process scanning, GPU polling, or foreground hook.
     public bool UseSteamLibrary { get; set; } = true;    // optional classifier, loaded once at startup
     public double RelaunchDelaySeconds { get; set; } = 5.0; // game-free time before relaunch
+    // One-time delay before each launch, especially after boot/resume while
+    // the NVIDIA driver is still initializing. This is not GPU polling.
+    public double StartupDelaySeconds { get; set; } = 15.0;
     public int KillTimeoutSeconds { get; set; } = 2;
     public int HealthTimeoutSeconds { get; set; } = 120;
     public string SteamPath { get; set; } = "";          // empty = auto-detect via registry
@@ -34,6 +37,7 @@ public sealed class DisplacerConfig
     public bool KillOnSuspend { get; set; } = true;
     public bool KillOnShutdown { get; set; } = true;
     public bool Verbose { get; set; }
+    public bool LogLlamaOutput { get; set; } = true; // capture CUDA/model-load errors even when verbose=false
     public int MaxLogLines { get; set; } = 500;
 
     public DisplacerConfig(string baseDir)
@@ -61,6 +65,7 @@ public sealed class DisplacerConfig
             {
                 case "use_steam_library": cfg.UseSteamLibrary = ParseBool(val, cfg.UseSteamLibrary); break;
                 case "relaunch_delay_seconds": if (double.TryParse(val, out var d3)) cfg.RelaunchDelaySeconds = Math.Clamp(d3, 0, 300); break;
+                case "startup_delay_seconds": if (double.TryParse(val, out var d4)) cfg.StartupDelaySeconds = Math.Clamp(d4, 0, 300); break;
                 case "kill_timeout_seconds": if (int.TryParse(val, out var i3)) cfg.KillTimeoutSeconds = Math.Clamp(i3, 1, 10); break;
                 case "health_timeout_seconds": if (int.TryParse(val, out var i4)) cfg.HealthTimeoutSeconds = Math.Clamp(i4, 10, 600); break;
                 case "steam_path": cfg.SteamPath = Expand(val); break;
@@ -71,6 +76,7 @@ public sealed class DisplacerConfig
                 case "kill_on_suspend": cfg.KillOnSuspend = ParseBool(val, cfg.KillOnSuspend); break;
                 case "kill_on_shutdown": cfg.KillOnShutdown = ParseBool(val, cfg.KillOnShutdown); break;
                 case "verbose": cfg.Verbose = ParseBool(val, cfg.Verbose); break;
+                case "log_llama_output": cfg.LogLlamaOutput = ParseBool(val, cfg.LogLlamaOutput); break;
                 case "max_log_lines": if (int.TryParse(val, out var i5)) cfg.MaxLogLines = Math.Clamp(i5, 50, 5000); break;
                 case "log_file": cfg.LogFile = Path.IsPathRooted(val) ? Expand(val) : Path.Combine(baseDir, Expand(val)); break;
             }

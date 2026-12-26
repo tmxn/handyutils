@@ -8,13 +8,15 @@ use_steam_library = true    # optional bonus: Steam install-dir recognition,
                             # loaded ONCE at startup. Generic detection does
                             # not depend on Steam (games.txt / launcher children).
 relaunch_delay_seconds = 5  # game-free time required before relaunching llama-server
+startup_delay_seconds = 15  # one-time wait before every launch; lets the GPU/driver initialize
 kill_timeout_seconds = 2    # wait this long for llama-server to die after Kill()
 health_timeout_seconds = 120
 autostart_llama = true
 kill_on_suspend = true   # kill llama-server BEFORE suspend/shutdown (no GPU
                          # state to preserve into hiberfil.sys); relaunch on resume
 kill_on_shutdown = true
-verbose = false             # log llama-server stdout/stderr and non-game process starts
+verbose = false             # also log non-game process starts
+log_llama_output = true     # capture llama-server/CUDA output even when verbose=false
 max_log_lines = 500
 log_file = displacer.log
 

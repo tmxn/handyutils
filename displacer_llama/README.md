@@ -46,7 +46,15 @@ On a match, llama-server is killed with `Process.Kill(entireProcessTree)`
 (TerminateProcess — a graceful shutdown would keep the CUDA context for
 seconds). Relaunch happens after `relaunch_delay_seconds` (default 5 s) of
 no game processes; `llama.txt` is re-read on every launch, and health is
-confirmed via `GET /health` on the configured `--port`.
+confirmed via `GET /health` on the configured `--port`. The health check is
+HTTP-only: it does not prove that the model is still using the GPU.
+
+Every launch has a one-time `startup_delay_seconds` wait (default 15 s) so
+the NVIDIA driver/GPU can finish initializing after boot or resume. This is
+not GPU polling. On resume the supervisor kills any stale llama-server
+process first, then launches a fresh one after that delay; llama-server
+stdout/stderr is captured when `log_llama_output=true` so CUDA/model-load
+errors are visible even with `verbose=false`.
 
 ## Sleep / shutdown
 
@@ -80,8 +88,9 @@ before any logon, so in normal use this cannot happen.
   ```
   Seeded with Crash Bandicoot (hand-installed, not Steam) and
   *Keep Talking and Nobody Explodes*.
-- **`displacer.txt`** — relaunch delay, kill/health timeouts, launcher lists,
-  `steam_path` (explicit, because HKCU under SYSTEM is the system profile).
+- **`displacer.txt`** — relaunch/startup delays, kill/health timeouts,
+  `log_llama_output`, launcher lists, `steam_path` (explicit, because HKCU
+  under SYSTEM is the system profile).
 - **`displacer.log`** — everything the daemon does, including a WMI start-event
   counter (`#1`, `#10`, every 100th) so event delivery is provable from the log.
 

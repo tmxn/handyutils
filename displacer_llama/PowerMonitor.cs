@@ -7,7 +7,7 @@ namespace DisplacerLlama;
 /// Power-event detection, event-driven only (no polling):
 ///   1. WM_POWERBROADCAST to a hidden window (PBT_APMSUSPEND / resume) -
 ///      the canonical way; works in the interactive session.
-///   2. WMI Win32_PowerManagementEvent push events (root\WMI) -
+///   2. WMI Win32_PowerManagementEvent push events (root\CIMV2) -
 ///      works in session 0 (SYSTEM, no desktop), same style as the
 ///      ProcessStartTrace watchers.
 ///   3. Console control handlers (CTRL_SHUTDOWN / CTRL_LOGOFF) - best
@@ -38,7 +38,7 @@ public sealed class PowerMonitor : IDisposable
 
     // ---- classification helpers (pure, unit-testable) ----
     public static bool IsSuspendBroadcast(uint wParam) => wParam is 0x0004; // PBT_APMSUSPEND
-    public static bool IsResumeBroadcast(uint wParam) => wParam is 0x0007 or 0x0008; // PBT_APMRESUMESUSPEND / PBT_APMRESUMEAUTOMATIC
+    public static bool IsResumeBroadcast(uint wParam) => wParam is 0x0007 or 0x0008 or 0x0012; // RESUMESUSPEND / RESUMESTANDBY / RESUMEAUTOMATIC
     public static bool IsSuspendEventType(uint eventType) => eventType is 1 or 3; // Enter Suspend / Enter Hibernate
     public static bool IsResumeEventType(uint eventType) => eventType is 2 or 4; // Resume from Suspend / Hibernate
 
@@ -57,7 +57,7 @@ public sealed class PowerMonitor : IDisposable
         try
         {
             _wmiWatcher = new ManagementEventWatcher(
-                new ManagementScope("root\\WMI"),
+                new ManagementScope("root\\CIMV2"),
                 new WqlEventQuery("SELECT * FROM Win32_PowerManagementEvent"));
             _wmiWatcher.EventArrived += (_, e) =>
             {
@@ -72,7 +72,7 @@ public sealed class PowerMonitor : IDisposable
             };
             _wmiWatcher.Start();
             WmiActive = true;
-            _log.Info("WMI Win32_PowerManagementEvent active (root\\WMI).");
+            _log.Info("WMI Win32_PowerManagementEvent active (root\\CIMV2).");
         }
         catch (Exception ex)
         {

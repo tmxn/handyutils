@@ -228,7 +228,8 @@ internal static class Program
         // Power-event classification (pure, no system calls).
         Check(PowerMonitor.IsSuspendBroadcast(0x0004) && !PowerMonitor.IsSuspendBroadcast(0x0007),
               "power: PBT_APMSUSPEND is suspend, resume code is not");
-        Check(PowerMonitor.IsResumeBroadcast(0x0007) && PowerMonitor.IsResumeBroadcast(0x0008),
+        Check(PowerMonitor.IsResumeBroadcast(0x0007) && PowerMonitor.IsResumeBroadcast(0x0008)
+              && PowerMonitor.IsResumeBroadcast(0x0012),
               "power: PBT_APMRESUME* are resumes");
         Check(PowerMonitor.IsSuspendEventType(1) && PowerMonitor.IsSuspendEventType(3)
               && !PowerMonitor.IsSuspendEventType(2),

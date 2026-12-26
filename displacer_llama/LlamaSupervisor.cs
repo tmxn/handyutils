@@ -20,6 +20,7 @@ public sealed class LlamaSupervisor : IDisposable
     private readonly object _lock = new();
     private Process? _process;
     private DateTime? _gameClearSince;
+    private DateTime? _startReadyAt; // non-null while waiting for startup_delay_seconds
     private DateTime _nextRetry = DateTime.MinValue;
     private CancellationTokenSource? _healthCts;
     private bool _disposed, _paused;
@@ -63,16 +64,26 @@ public sealed class LlamaSupervisor : IDisposable
         SetState(LlamaState.Suspended);
     }
 
-    /// <summary>Resume from suspend/hibernate: VRAM is empty after resume
-    /// (the CUDA context did not survive), so relaunch like after a game.</summary>
+    /// <summary>Resume from suspend/hibernate: kill any surviving process,
+    /// because its CUDA context/VRAM did not survive even if /health still
+    /// answers. Then schedule a fresh launch after the startup delay.</summary>
     public void OnResuming(string reason)
     {
-        if (!_suspended) return;
+        // Duplicate power sources can report the same resume twice. Do not
+        // restart the delay a second time while a launch is already pending.
+        lock (_lock)
+        {
+            if (!_suspended && _process == null && _startReadyAt != null) return;
+        }
         _suspended = false;
-        _log.Info($"Resumed ({reason}) - relaunching llama-server.");
+        _log.Info($"Resumed ({reason}) - replacing any stale llama-server process.");
+        if (State is LlamaState.Running or LlamaState.Starting)
+            KillServer($"resume ({reason}) - fresh GPU context required");
+        _gameClearSince = null;
+        _nextRetry = DateTime.MinValue;
         if (_paused) { SetState(LlamaState.Paused); return; }
-        _nextRetry = DateTime.MinValue; // next Tick() relaunches immediately
         SetState(LlamaState.Idle);
+        RequestStart();
     }
 
     /// <summary>Shutdown/logoff: kill llama-server, never relaunch.</summary>
@@ -107,14 +118,14 @@ public sealed class LlamaSupervisor : IDisposable
             _log.Info("A game is already running; waiting for it to exit before starting llama-server.");
             return;
         }
-        TryStart();
+        RequestStart();
     }
 
     public void Pause(bool pause)
     {
         _paused = pause;
         if (pause) { _log.Warn("Paused by user: displacement and relaunch suspended."); SetState(LlamaState.Paused); }
-        else { _log.Info("Resumed by user."); SetState(LlamaState.Idle); CheckClearTimer(); if (!_suspended && !_shuttingDown) TryStart(); }
+        else { _log.Info("Resumed by user."); SetState(LlamaState.Idle); CheckClearTimer(); if (!_suspended && !_shuttingDown) RequestStart(); }
     }
 
     public void RestartNow()
@@ -122,21 +133,43 @@ public sealed class LlamaSupervisor : IDisposable
         _log.Info("Manual restart requested.");
         KillServer("manual restart");
         _nextRetry = DateTime.MinValue;
-        TryStart();
+        RequestStart();
     }
 
     public void ForceKill() => KillServer("manual force-kill");
 
-    /// <summary>1 Hz watchdog: relaunch when game-free for relaunch_delay, retry after errors.</summary>
+    /// <summary>1 Hz watchdog: relaunch when game-free for relaunch_delay,
+    /// finish the one-time startup delay, and retry after errors.</summary>
     public void Tick()
     {
         if (_disposed || _paused || _suspended || _shuttingDown) return;
+
+        if (State == LlamaState.Starting)
+        {
+            DateTime? ready;
+            Process? current;
+            lock (_lock)
+            {
+                ready = _startReadyAt;
+                if (_process is { HasExited: true }) _process = null;
+                current = _process;
+            }
+            if (current == null && ready != null)
+            {
+                if (DateTime.UtcNow < ready.Value) return;
+                _startReadyAt = null;
+                TryStart();
+                return;
+            }
+        }
+
         if (State is LlamaState.Running or LlamaState.Starting)
         {
-            lock (_lock) { if (_process is { HasExited: true }) { _process = null; } }
-            if (State == LlamaState.Running && _process == null && !_intentionalKill)
+            lock (_lock) { if (_process is { HasExited: true }) _process = null; }
+            if (_process == null && !_intentionalKill && _startReadyAt == null)
             {
-                _log.Warn("llama-server exited unexpectedly; will retry.");
+                if (State == LlamaState.Running)
+                    _log.Warn("llama-server exited unexpectedly; will retry.");
                 SetState(LlamaState.Error);
                 _nextRetry = DateTime.UtcNow.AddSeconds(5);
             }
@@ -150,7 +183,7 @@ public sealed class LlamaSupervisor : IDisposable
                 if ((DateTime.UtcNow - _gameClearSince.Value).TotalSeconds >= _cfg.RelaunchDelaySeconds)
                 {
                     _gameClearSince = null;
-                    TryStart();
+                    RequestStart();
                 }
             }
             else _gameClearSince = null;
@@ -159,8 +192,27 @@ public sealed class LlamaSupervisor : IDisposable
         if (State is LlamaState.Error or LlamaState.Idle)
         {
             if (_detector.ActiveGameCount > 0) { SetState(LlamaState.Displaced); return; }
-            if (DateTime.UtcNow >= _nextRetry) { _nextRetry = DateTime.UtcNow.AddSeconds(10); TryStart(); }
+            if (DateTime.UtcNow >= _nextRetry) { _nextRetry = DateTime.UtcNow.AddSeconds(10); RequestStart(); }
         }
+    }
+
+    /// <summary>Schedule a launch, waiting once for the NVIDIA driver/GPU to
+    /// initialize. The pending launch is cancelled by game, suspend, pause,
+    /// shutdown, or another kill.</summary>
+    private void RequestStart()
+    {
+        if (_disposed || _paused || _suspended || _shuttingDown || !_detector.WmiAvailable) return;
+        if (_detector.ActiveGameCount > 0) { SetState(LlamaState.Displaced); return; }
+        lock (_lock) { if (_process != null) return; }
+        if (_cfg.StartupDelaySeconds > 0)
+        {
+            _startReadyAt = DateTime.UtcNow.AddSeconds(_cfg.StartupDelaySeconds);
+            SetState(LlamaState.Starting);
+            _log.Info($"Startup delay: {_cfg.StartupDelaySeconds:0.##} s before launching llama-server (GPU initialization).");
+            return;
+        }
+        _startReadyAt = null;
+        TryStart();
     }
 
     private void CheckClearTimer()
@@ -219,8 +271,16 @@ public sealed class LlamaSupervisor : IDisposable
         }
         _intentionalKill = false;
         lock (_lock) _process = proc;
-        proc.OutputDataReceived += (_, e) => { if (e.Data != null && _cfg.Verbose) _log.Debug($"[llama] {e.Data}"); };
-        proc.ErrorDataReceived += (_, e) => { if (e.Data != null && _cfg.Verbose) _log.Debug($"[llama] {e.Data}"); };
+        proc.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data == null) return;
+            if (_cfg.LogLlamaOutput || _cfg.Verbose) _log.Info($"[llama stdout] {e.Data}");
+        };
+        proc.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data == null) return;
+            if (_cfg.LogLlamaOutput || _cfg.Verbose) _log.Warn($"[llama stderr] {e.Data}");
+        };
         proc.EnableRaisingEvents = true;
         proc.Exited += (_, _) =>
         {
@@ -255,7 +315,7 @@ public sealed class LlamaSupervisor : IDisposable
                 var resp = await http.GetAsync($"http://127.0.0.1:{port}/health", token);
                 if (resp.IsSuccessStatusCode)
                 {
-                    _log.Info($"llama-server healthy on port {port} (model loaded).");
+                    _log.Info($"llama-server HTTP healthy on port {port} (HTTP only; GPU/model state is not checked).");
                     if (State == LlamaState.Starting) SetState(LlamaState.Running);
                     return;
                 }
@@ -272,6 +332,7 @@ public sealed class LlamaSupervisor : IDisposable
     public void KillServer(string reason)
     {
         _intentionalKill = true;
+        _startReadyAt = null; // cancel a pending delayed launch too
         Process? proc;
         lock (_lock) { proc = _process; _process = null; }
         if (proc == null) return;

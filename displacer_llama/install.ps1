@@ -32,6 +32,20 @@ foreach ($f in 'displacer.txt', 'llama.txt', 'games.txt') {
     $dst = Join-Path $InstallDir $f
     if (-not (Test-Path $dst)) { Copy-Item (Join-Path $here $f) $dst }  # never clobber local edits
 }
+# Add newly introduced settings to an existing config without overwriting
+# the user's values. This keeps upgrades safe on the remote PC.
+function Ensure-DisplacerSetting {
+    param([string]$Path, [string]$Name, [string]$Value)
+    if (-not (Test-Path $Path)) { return }
+    $lines = Get-Content $Path
+    $matches = @($lines | Where-Object { $_ -match "^\s*$Name\s*=" })
+    if ($matches.Count -eq 0) { Add-Content -Path $Path -Value "$Name = $Value" }
+}
+$configPath = Join-Path $InstallDir 'displacer.txt'
+Ensure-DisplacerSetting $configPath 'startup_delay_seconds' '15'
+Ensure-DisplacerSetting $configPath 'log_llama_output' 'true'
+Ensure-DisplacerSetting $configPath 'kill_on_suspend' 'true'
+Ensure-DisplacerSetting $configPath 'kill_on_shutdown' 'true'
 # Let the normal user edit games.txt / llama.txt / displacer.txt.
 try { & icacls $InstallDir /grant "Users:(OI)(CI)M" >$null 2>&1 } catch { }
 if ($DisableHibernate) {
