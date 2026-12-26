@@ -34,6 +34,7 @@ internal static class Program
             local_url = config.LocalBaseUrl,
             listen = config.ListenUrl,
         }));
+        app.MapGet("/openapi.json", () => Results.Json(OpenApiDocument(config.ListenUrl)));
         app.MapPost("/v1/chat/completions", async (HttpRequest request, HttpResponse response, CancellationToken cancellationToken) =>
             await HandleChatAsync(request, response, router, log, cancellationToken));
 
@@ -135,6 +136,129 @@ internal static class Program
         Console.WriteLine(failures == 0 ? "SELFTEST OK" : $"SELFTEST FAILED ({failures})");
         return failures == 0 ? 0 : 1;
     }
+
+    private static JsonObject OpenApiDocument(string serverUrl)
+    {
+        return new JsonObject
+        {
+            ["openapi"] = "3.1.0",
+            ["info"] = new JsonObject
+            {
+                ["title"] = "title-proxy",
+                ["version"] = "1.0.0",
+                ["description"] = "Title-generation proxy with remote fallback and a local CPU-only fallback.",
+            },
+            ["servers"] = new JsonArray(new JsonObject { ["url"] = serverUrl }),
+            ["paths"] = new JsonObject
+            {
+                ["/health"] = new JsonObject
+                {
+                    ["get"] = new JsonObject
+                    {
+                        ["summary"] = "Proxy health",
+                        ["operationId"] = "getHealth",
+                        ["responses"] = new JsonObject
+                        {
+                            ["200"] = JsonResponse("Proxy is listening.", HealthSchema()),
+                        },
+                    },
+                },
+                ["/v1/chat/completions"] = new JsonObject
+                {
+                    ["post"] = new JsonObject
+                    {
+                        ["summary"] = "Generate a title",
+                        ["operationId"] = "createChatCompletion",
+                        ["requestBody"] = new JsonObject
+                        {
+                            ["required"] = true,
+                            ["content"] = new JsonObject
+                            {
+                                ["application/json"] = new JsonObject { ["schema"] = ChatRequestSchema() },
+                            },
+                        },
+                        ["responses"] = new JsonObject
+                        {
+                            ["200"] = JsonResponse("Upstream chat completion response.", new JsonObject { ["type"] = "object" }),
+                            ["400"] = JsonResponse("Invalid request.", ErrorSchema()),
+                        },
+                    },
+                },
+                ["/openapi.json"] = new JsonObject
+                {
+                    ["get"] = new JsonObject
+                    {
+                        ["summary"] = "OpenAPI document",
+                        ["operationId"] = "getOpenApiDocument",
+                        ["responses"] = new JsonObject
+                        {
+                            ["200"] = JsonResponse("OpenAPI document.", new JsonObject { ["type"] = "object" }),
+                        },
+                    },
+                },
+            },
+        };
+    }
+
+    private static JsonObject JsonResponse(string description, JsonObject schema) =>
+        new()
+        {
+            ["description"] = description,
+            ["content"] = new JsonObject
+            {
+                ["application/json"] = new JsonObject { ["schema"] = schema },
+            },
+        };
+
+    private static JsonObject HealthSchema() => new()
+    {
+        ["type"] = "object",
+        ["properties"] = new JsonObject
+        {
+            ["status"] = new JsonObject { ["type"] = "string" },
+            ["remote_urls"] = new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = new JsonObject { ["type"] = "string" },
+            },
+            ["local_url"] = new JsonObject { ["type"] = "string" },
+            ["listen"] = new JsonObject { ["type"] = "string" },
+        },
+    };
+
+    private static JsonObject ChatRequestSchema() => new()
+    {
+        ["type"] = "object",
+        ["required"] = new JsonArray { JsonValue.Create("messages") },
+        ["properties"] = new JsonObject
+        {
+            ["model"] = new JsonObject { ["type"] = "string" },
+            ["messages"] = new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["required"] = new JsonArray { JsonValue.Create("role"), JsonValue.Create("content") },
+                    ["properties"] = new JsonObject
+                    {
+                        ["role"] = new JsonObject { ["type"] = "string" },
+                        ["content"] = new JsonObject { ["type"] = "string" },
+                    },
+                },
+            },
+            ["stream"] = new JsonObject { ["type"] = "boolean" },
+        },
+    };
+
+    private static JsonObject ErrorSchema() => new()
+    {
+        ["type"] = "object",
+        ["properties"] = new JsonObject
+        {
+            ["error"] = new JsonObject { ["type"] = "string" },
+        },
+    };
 
     private static string? Role(JsonNode? node) =>
         node is JsonObject message && message["role"] is JsonValue value && value.TryGetValue<string>(out var role)
