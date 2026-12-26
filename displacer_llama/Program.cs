@@ -231,11 +231,11 @@ internal static class Program
         Check(PowerMonitor.IsResumeBroadcast(0x0007) && PowerMonitor.IsResumeBroadcast(0x0008)
               && PowerMonitor.IsResumeBroadcast(0x0012),
               "power: PBT_APMRESUME* are resumes");
-        Check(PowerMonitor.IsSuspendEventType(1) && PowerMonitor.IsSuspendEventType(3)
-              && !PowerMonitor.IsSuspendEventType(2),
-              "power: WMI EventType 1/3 suspend, 2 is resume");
-        Check(PowerMonitor.IsResumeEventType(2) && PowerMonitor.IsResumeEventType(4),
-              "power: WMI EventType 2/4 resume");
+        Check(PowerMonitor.IsSuspendEventType(4) && !PowerMonitor.IsSuspendEventType(7),
+              "power: WMI EventType 4 is entering suspend");
+        Check(PowerMonitor.IsResumeEventType(7) && PowerMonitor.IsResumeEventType(18)
+              && !PowerMonitor.IsResumeEventType(4),
+              "power: WMI EventType 7/18 are resumes");
 
         try { Directory.Delete(temp, true); } catch { }
         Console.WriteLine(failures == 0 ? "SELFTEST OK" : $"SELFTEST FAILED ({failures})");

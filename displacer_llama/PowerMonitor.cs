@@ -39,8 +39,10 @@ public sealed class PowerMonitor : IDisposable
     // ---- classification helpers (pure, unit-testable) ----
     public static bool IsSuspendBroadcast(uint wParam) => wParam is 0x0004; // PBT_APMSUSPEND
     public static bool IsResumeBroadcast(uint wParam) => wParam is 0x0007 or 0x0008 or 0x0012; // RESUMESUSPEND / RESUMESTANDBY / RESUMEAUTOMATIC
-    public static bool IsSuspendEventType(uint eventType) => eventType is 1 or 3; // Enter Suspend / Enter Hibernate
-    public static bool IsResumeEventType(uint eventType) => eventType is 2 or 4; // Resume from Suspend / Hibernate
+    // Documented Win32_PowerManagementEvent values (root\CIMV2):
+    // 4 = Entering Suspend, 7 = Resume from Suspend, 18 = Resume Automatic.
+    public static bool IsSuspendEventType(uint eventType) => eventType == 4;
+    public static bool IsResumeEventType(uint eventType) => eventType is 7 or 18;
 
     public void Start()
     {
