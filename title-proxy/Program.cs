@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -35,6 +36,15 @@ internal static class Program
             listen = config.ListenUrl,
         }));
         app.MapGet("/openapi.json", () => Results.Json(OpenApiDocument(config.ListenUrl)));
+        app.MapGet("/v1/models", () => Results.Json(new
+        {
+            @object = "list",
+            data = new[]
+            {
+                new { id = "title-fast-model", @object = "model", created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), owned_by = "title-proxy" },
+                new { id = "any", @object = "model", created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), owned_by = "title-proxy" },
+            },
+        }));
         app.MapPost("/v1/chat/completions", async (HttpRequest request, HttpResponse response, CancellationToken cancellationToken) =>
             await HandleChatAsync(request, response, router, log, cancellationToken));
 
@@ -69,9 +79,16 @@ internal static class Program
             if (document.RootElement.ValueKind != JsonValueKind.Object)
                 return Results.Json(new { error = "Request body must be a JSON object." }, statusCode: 400);
             var payload = JsonNode.Parse(document.RootElement.GetRawText())!.AsObject();
+            log.Info($"Chat request: model={RequestString(payload, "model") ?? "unknown"} stream={RequestBool(payload, "stream")} messages={MessageCount(payload)}");
             var result = await router.SendChatAsync(payload, cancellationToken);
+            log.Info($"Chat response: backend={result.Backend} status={result.StatusCode} bytes={result.Body.Length}");
             response.Headers["X-Title-Backend"] = result.Backend;
             response.StatusCode = result.StatusCode;
+            if (RequestBool(payload, "stream") && ToSseBytes(result.Body) is { } sseBytes)
+            {
+                response.Headers.CacheControl = "no-cache";
+                return Results.Bytes(sseBytes, "text/event-stream");
+            }
             return Results.Bytes(result.Body, result.ContentType);
         }
         catch (TitleRequestException ex)
@@ -125,6 +142,12 @@ internal static class Program
         Check(local["chat_template_kwargs"] is null && local["reasoning_budget"] is null,
             "local request removes remote thinking fields");
 
+        var sse = ToSseBytes(Encoding.UTF8.GetBytes(
+            "{\"id\":\"chatcmpl-test\",\"created\":123,\"model\":\"any\",\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Budget Title\"}}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":2,\"total_tokens\":3}}"));
+        Check(sse is not null && Encoding.UTF8.GetString(sse).Contains("Budget Title") &&
+              Encoding.UTF8.GetString(sse).Contains("data: [DONE]"),
+            "streaming responses are synthesized as SSE");
+
         var config = new TitleProxyConfig(Directory.GetCurrentDirectory());
         Check(config.RemoteUrls.Count == 2 && config.RemoteUrls[0].Contains("192.168.18.128") &&
               config.RemoteUrls[1].Contains("192.168.18.125"), "remote fallback order is configurable and defaults correctly");
@@ -160,6 +183,18 @@ internal static class Program
                         ["responses"] = new JsonObject
                         {
                             ["200"] = JsonResponse("Proxy is listening.", HealthSchema()),
+                        },
+                    },
+                },
+                ["/v1/models"] = new JsonObject
+                {
+                    ["get"] = new JsonObject
+                    {
+                        ["summary"] = "List models",
+                        ["operationId"] = "listModels",
+                        ["responses"] = new JsonObject
+                        {
+                            ["200"] = JsonResponse("Available models.", ModelsSchema()),
                         },
                     },
                 },
@@ -226,6 +261,20 @@ internal static class Program
         },
     };
 
+    private static JsonObject ModelsSchema() => new()
+    {
+        ["type"] = "object",
+        ["properties"] = new JsonObject
+        {
+            ["object"] = new JsonObject { ["type"] = "string" },
+            ["data"] = new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = new JsonObject { ["type"] = "object" },
+            },
+        },
+    };
+
     private static JsonObject ChatRequestSchema() => new()
     {
         ["type"] = "object",
@@ -259,6 +308,77 @@ internal static class Program
             ["error"] = new JsonObject { ["type"] = "string" },
         },
     };
+
+    private static byte[]? ToSseBytes(byte[] body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array ||
+                choices.GetArrayLength() == 0)
+                return null;
+
+            var choice = choices[0];
+            string? content = null;
+            if (choice.TryGetProperty("message", out var message) &&
+                message.TryGetProperty("content", out var contentElement) &&
+                contentElement.ValueKind == JsonValueKind.String)
+                content = contentElement.GetString();
+            else if (choice.TryGetProperty("text", out var textElement) && textElement.ValueKind == JsonValueKind.String)
+                content = textElement.GetString();
+            if (content is null) return null;
+
+            var id = root.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String
+                ? idElement.GetString() ?? "chatcmpl-title-proxy" : "chatcmpl-title-proxy";
+            var created = root.TryGetProperty("created", out var createdElement) &&
+                createdElement.ValueKind == JsonValueKind.Number && createdElement.TryGetInt64(out var createdValue)
+                ? createdValue : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var model = root.TryGetProperty("model", out var modelElement) && modelElement.ValueKind == JsonValueKind.String
+                ? modelElement.GetString() ?? "title-fast-model" : "title-fast-model";
+
+            var builder = new StringBuilder();
+            void Chunk(JsonObject delta, string? finishReason = null, JsonNode? usage = null)
+            {
+                var chunk = new JsonObject
+                {
+                    ["id"] = id,
+                    ["created"] = created,
+                    ["model"] = model,
+                    ["object"] = "chat.completion.chunk",
+                    ["choices"] = new JsonArray(new JsonObject
+                    {
+                        ["index"] = 0,
+                        ["delta"] = delta,
+                        ["finish_reason"] = finishReason,
+                    }),
+                };
+                if (usage is not null) chunk["usage"] = usage.DeepClone();
+                builder.Append("data: ").Append(chunk.ToJsonString()).Append("\n\n");
+            }
+
+            Chunk(new JsonObject { ["role"] = "assistant" });
+            Chunk(new JsonObject { ["content"] = content });
+            JsonNode? usageNode = root.TryGetProperty("usage", out var usageElement)
+                ? JsonNode.Parse(usageElement.GetRawText()) : null;
+            Chunk(new JsonObject(), finishReason: "stop", usage: usageNode);
+            builder.Append("data: [DONE]\n\n");
+            return Encoding.UTF8.GetBytes(builder.ToString());
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? RequestString(JsonObject payload, string name) =>
+        payload[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static bool RequestBool(JsonObject payload, string name) =>
+        payload[name] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+
+    private static int MessageCount(JsonObject payload) =>
+        payload["messages"] is JsonArray messages ? messages.Count : 0;
 
     private static string? Role(JsonNode? node) =>
         node is JsonObject message && message["role"] is JsonValue value && value.TryGetValue<string>(out var role)

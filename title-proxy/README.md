@@ -46,9 +46,9 @@ Content-Type: application/json
 }
 ```
 
-The proxy uses the first user message as the title input, buffers the upstream response, and returns a normal non-streaming llama.cpp chat-completions JSON response. It adds `X-Title-Backend` with the selected remote URL or `local`.
+The proxy uses the first user message as the title input, buffers the upstream response, and returns a normal non-streaming llama.cpp chat-completions JSON response. If the client requests `stream:true`, it returns OpenAI-compatible Server-Sent Events (SSE) instead. It adds `X-Title-Backend` with the selected remote URL or `local`.
 
-`GET /health` reports the proxy and configured backend URLs without starting the local model. `GET /openapi.json` returns an OpenAPI 3.1 description of the endpoints. Model requests use the `/v1` prefix; `/health` and `/openapi.json` stay at the root.
+`GET /health` reports the proxy and configured backend URLs without starting the local model. `GET /v1/models` lists the accepted model IDs. `GET /openapi.json` returns an OpenAPI 3.1 description of the endpoints. Model requests use the `/v1` prefix; `/health` and `/openapi.json` stay at the root.
 
 ## Local process ownership and idle shutdown
 
