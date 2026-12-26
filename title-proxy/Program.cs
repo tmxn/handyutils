@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -17,7 +18,8 @@ internal static class Program
 
         var baseDir = FindBaseDir();
         var config = TitleProxyConfig.Load(baseDir);
-        var log = new AppLog(config.LogFile);
+        var log = new AppLog(config.LogFile, args.Contains("--log"));
+        var history = new RequestHistory();
         var builder = WebApplication.CreateBuilder(Array.Empty<string>());
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls(config.ListenUrl);
@@ -34,6 +36,9 @@ internal static class Program
             remote_urls = config.RemoteUrls,
             local_url = config.LocalBaseUrl,
             listen = config.ListenUrl,
+            logging_enabled = log.Enabled,
+            log_file = log.Enabled ? config.LogFile : null,
+            recent_requests = history.Recent(),
         }));
         app.MapGet("/openapi.json", () => Results.Json(OpenApiDocument(config.ListenUrl)));
         app.MapGet("/v1/models", () => Results.Json(new
@@ -46,7 +51,7 @@ internal static class Program
             },
         }));
         app.MapPost("/v1/chat/completions", async (HttpRequest request, HttpResponse response, CancellationToken cancellationToken) =>
-            await HandleChatAsync(request, response, router, log, cancellationToken));
+            await HandleChatAsync(request, response, router, log, history, cancellationToken));
 
         log.Info($"title-proxy listening on {config.ListenUrl}; remote order: {string.Join(", ", config.RemoteUrls)}; local: {config.LocalBaseUrl}");
         await app.RunAsync();
@@ -71,20 +76,31 @@ internal static class Program
     }
 
     private static async Task<IResult> HandleChatAsync(
-        HttpRequest request, HttpResponse response, TitleRouter router, AppLog log, CancellationToken cancellationToken)
+        HttpRequest request, HttpResponse response, TitleRouter router, AppLog log, RequestHistory history, CancellationToken cancellationToken)
     {
+        var started = Stopwatch.StartNew();
+        var model = "unknown";
+        var stream = false;
+        var messages = 0;
         try
         {
             using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                history.Record(new RequestHistoryEntry(DateTimeOffset.UtcNow, model, stream, messages, "none", 400, 0, started.Elapsed.TotalMilliseconds, "Request body must be a JSON object."));
                 return Results.Json(new { error = "Request body must be a JSON object." }, statusCode: 400);
+            }
             var payload = JsonNode.Parse(document.RootElement.GetRawText())!.AsObject();
-            log.Info($"Chat request: model={RequestString(payload, "model") ?? "unknown"} stream={RequestBool(payload, "stream")} messages={MessageCount(payload)}");
+            model = RequestString(payload, "model") ?? "unknown";
+            stream = RequestBool(payload, "stream");
+            messages = MessageCount(payload);
+            log.Info($"Chat request: model={model} stream={stream} messages={messages}");
             var result = await router.SendChatAsync(payload, cancellationToken);
             log.Info($"Chat response: backend={result.Backend} status={result.StatusCode} bytes={result.Body.Length}");
+            history.Record(new RequestHistoryEntry(DateTimeOffset.UtcNow, model, stream, messages, result.Backend, result.StatusCode, result.Body.Length, started.Elapsed.TotalMilliseconds, null));
             response.Headers["X-Title-Backend"] = result.Backend;
             response.StatusCode = result.StatusCode;
-            if (RequestBool(payload, "stream") && ToSseBytes(result.Body) is { } sseBytes)
+            if (stream && ToSseBytes(result.Body) is { } sseBytes)
             {
                 response.Headers.CacheControl = "no-cache";
                 return Results.Bytes(sseBytes, "text/event-stream");
@@ -93,14 +109,17 @@ internal static class Program
         }
         catch (TitleRequestException ex)
         {
+            RecordError(history, started, model, stream, messages, 400, ex);
             return Results.Json(new { error = ex.Message }, statusCode: 400);
         }
         catch (JsonException ex)
         {
+            RecordError(history, started, model, stream, messages, 400, ex);
             return Results.Json(new { error = $"Invalid JSON: {ex.Message}" }, statusCode: 400);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            history.Record(new RequestHistoryEntry(DateTimeOffset.UtcNow, model, stream, messages, "none", 499, 0, started.Elapsed.TotalMilliseconds, "Client canceled request."));
             return Results.StatusCode(499);
         }
         catch (Exception ex)
@@ -108,9 +127,15 @@ internal static class Program
             log.Error($"Title request failed: {ex}");
             var statusCode = ex is OperationCanceledException or TimeoutException ? 504 :
                 ex is InvalidOperationException ? 503 : 502;
+            RecordError(history, started, model, stream, messages, statusCode, ex);
             return Results.Json(new { error = "Title backend unavailable", detail = ex.Message }, statusCode: statusCode);
         }
     }
+
+    private static void RecordError(RequestHistory history, Stopwatch started, string model, bool stream, int messages, int status, Exception ex) =>
+        history.Record(new RequestHistoryEntry(
+            DateTimeOffset.UtcNow, model, stream, messages, "none", status, 0, started.Elapsed.TotalMilliseconds,
+            $"{ex.GetType().Name}: {ex.Message}"));
 
     private static int SelfTest()
     {
@@ -258,6 +283,13 @@ internal static class Program
             },
             ["local_url"] = new JsonObject { ["type"] = "string" },
             ["listen"] = new JsonObject { ["type"] = "string" },
+            ["logging_enabled"] = new JsonObject { ["type"] = "boolean" },
+            ["log_file"] = new JsonObject { ["type"] = new JsonArray { JsonValue.Create("string"), JsonValue.Create("null") } },
+            ["recent_requests"] = new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = new JsonObject { ["type"] = "object" },
+            },
         },
     };
 

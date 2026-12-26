@@ -29,7 +29,7 @@ dotnet run --project C:\Users\tmxn\source\repos\title-proxy
 dotnet run --project C:\Users\tmxn\source\repos\title-proxy -- --selftest
 ```
 
-The default proxy endpoint is `http://127.0.0.1:8082`. The published Windows executable uses the `WinExe` subsystem, so it does not open a console window; runtime output is written to `title-proxy.log`.
+The default proxy endpoint is `http://127.0.0.1:8082`. The published Windows executable uses the `WinExe` subsystem, so it does not open a console window. File logging is opt-in: launch with `--log` to write runtime output to `title-proxy.log`; without `--log`, no log file is written.
 
 ### Title request
 
@@ -48,7 +48,7 @@ Content-Type: application/json
 
 The proxy uses the first user message as the title input, buffers the upstream response, and returns a normal non-streaming llama.cpp chat-completions JSON response. If the client requests `stream:true`, it returns OpenAI-compatible Server-Sent Events (SSE) instead. It adds `X-Title-Backend` with the selected remote URL or `local`.
 
-`GET /health` reports the proxy and configured backend URLs without starting the local model. `GET /v1/models` lists the accepted model IDs. `GET /openapi.json` returns an OpenAPI 3.1 description of the endpoints. Model requests use the `/v1` prefix; `/health` and `/openapi.json` stay at the root.
+`GET /health` reports the proxy and configured backend URLs without starting the local model. It also includes `logging_enabled`, `log_file` when logging is enabled, and `recent_requests` with the last 10 chat requests (newest first). `GET /v1/models` lists the accepted model IDs. `GET /openapi.json` returns an OpenAPI 3.1 description of the endpoints. Model requests use the `/v1` prefix; `/health` and `/openapi.json` stay at the root.
 
 ## Local process ownership and idle shutdown
 

@@ -4,14 +4,21 @@ namespace TitleProxy;
 public sealed class AppLog
 {
     private readonly string _path;
+    private readonly bool _enabled;
     private readonly object _sync = new();
 
-    public AppLog(string path)
+    public AppLog(string path, bool enabled = true)
     {
         _path = path;
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        _enabled = enabled;
+        if (_enabled)
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        }
     }
+
+    public bool Enabled => _enabled;
 
     public void Info(string message) => Write("INFO", message);
 
@@ -19,6 +26,7 @@ public sealed class AppLog
 
     private void Write(string level, string message)
     {
+        if (!_enabled) return;
         var line = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff} {level} {message}{Environment.NewLine}";
         lock (_sync)
         {
