@@ -155,6 +155,11 @@ internal static class Program
             "remote request uses configured system prompt");
         Check(Text(remote["messages"]![1]!["content"]) == "write a C# method",
             "remote request preserves first user text");
+        var dshInput = JsonNode.Parse(
+            "{\"messages\":[{\"role\":\"system\",\"content\":\"title instruction\"},{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Write a haiku about a mountain\"}]}],\"stream\":true}")!.AsObject();
+        var dshRemote = TitleRequest.ForRemoteChat(dshInput, "TEST SYSTEM PROMPT");
+        Check(Text(dshRemote["messages"]![1]!["content"]) == "Write a haiku about a mountain",
+            "DSH content-block user messages are extracted");
         Check(remote["stream"]?.GetValue<bool>() == false && remote["reasoning_budget"]?.GetValue<int>() == 0,
             "remote request is buffered and no-thinking");
 
@@ -324,7 +329,11 @@ internal static class Program
                     ["properties"] = new JsonObject
                     {
                         ["role"] = new JsonObject { ["type"] = "string" },
-                        ["content"] = new JsonObject { ["type"] = "string" },
+                        ["content"] = new JsonObject
+                        {
+                            ["type"] = new JsonArray { JsonValue.Create("string"), JsonValue.Create("array") },
+                            ["items"] = new JsonObject { ["type"] = "object" },
+                        },
                     },
                 },
             },

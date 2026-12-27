@@ -56,12 +56,32 @@ public static class TitleRequest
         {
             if (node is not JsonObject message) continue;
             if (!string.Equals(StringValue(message["role"]), "user", StringComparison.OrdinalIgnoreCase)) continue;
-            var content = StringValue(message["content"]);
+            var content = ContentText(message["content"]);
             if (content is null)
-                throw new TitleRequestException("The first user message content must be a string.");
+                throw new TitleRequestException("The first user message must contain text.");
             return content;
         }
-        throw new TitleRequestException("At least one user message with string content is required.");
+        throw new TitleRequestException("At least one user message with text content is required.");
+    }
+
+    private static string? ContentText(JsonNode? node)
+    {
+        if (node is JsonValue value && value.TryGetValue<string>(out var text)) return text;
+        if (node is not JsonArray blocks) return null;
+
+        var parts = new List<string>();
+        foreach (var block in blocks)
+        {
+            if (block is not JsonObject content) continue;
+            var type = StringValue(content["type"]);
+            if (type is not null &&
+                !string.Equals(type, "text", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(type, "input_text", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var blockText = StringValue(content["text"]);
+            if (blockText is not null) parts.Add(blockText);
+        }
+        return parts.Count == 0 ? null : string.Join(" ", parts);
     }
 
     private static string? StringValue(JsonNode? node) =>
